@@ -16,6 +16,7 @@ import BudgetPage from './pages/BudgetPage.jsx';
 import ReportsPage from './pages/ReportsPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
+import LoginPage from './pages/LoginPage.jsx';
 
 export default function App() {
   const { currentPage, showSetupWizard, setShowSetupWizard, loading } = useApp();
@@ -57,6 +58,8 @@ export default function App() {
         return <HistoryPage />;
       case 'settings':
         return <SettingsPage />;
+      case 'login':
+        return <LoginPage />;
       default:
         return <DashboardPage />;
     }

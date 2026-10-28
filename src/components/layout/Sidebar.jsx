@@ -12,9 +12,11 @@ import {
   Sparkles,
   Info,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Lock
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 export default function Sidebar({ onCloseMobile }) {
   const {
@@ -24,6 +26,7 @@ export default function Sidebar({ onCloseMobile }) {
     roommates,
     budgetAnalysis
   } = useApp();
+  const { isAuthenticated, user } = useAuth();
 
   const pendingRoommates = roommates.filter(r => r.paymentStatus === 'Pending' && r.active !== false).length;
 
@@ -37,6 +40,7 @@ export default function Sidebar({ onCloseMobile }) {
     { id: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
     { id: 'history', label: 'Bill History', icon: History },
     { id: 'settings', label: 'Settings', icon: Settings },
+    ...(!isAuthenticated ? [{ id: 'login', label: 'Resident Login', icon: Lock }] : [])
   ];
 
   const handleNavClick = (id) => {
