@@ -1,0 +1,3 @@
+@echo off
+echo Opening Smart PG Tracker in your browser...
+start http://localhost:3000
