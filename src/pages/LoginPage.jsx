@@ -20,20 +20,20 @@ import { useApp } from '../context/AppContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
 export default function LoginPage() {
-  const { signIn, signUp, loginAsDemo, resetPassword, isSupabase } = useAuth();
+  const { signIn, signUp, loginAsDemo, resetPassword, updatePassword, isSupabase, supabaseConfigError } = useAuth();
   const { setCurrentPage, settings } = useApp();
   const { addToast } = useToast();
 
-  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup' | 'forgot'
+  const [authMode, setAuthMode] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'reset' ? 'reset' : 'signin');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Form Fields
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [fullName, setFullName] = useState('');
   const [roomNumber, setRoomNumber] = useState(settings?.roomNumber || '204');
-  const [rememberMe, setRememberMe] = useState(true);
 
   // Inline Validation Errors
   const [errorMsg, setErrorMsg] = useState('');
@@ -69,26 +69,45 @@ export default function LoginPage() {
         if (!fullName.trim()) {
           throw new Error('Please enter your full name.');
         }
-        await signUp(email, password, fullName, roomNumber);
+        const result = await signUp(email, password, fullName, roomNumber);
+        if (result?.requiresEmailConfirmation) {
+          setAuthMode('signin');
+          addToast('Account created. Verify your email, then sign in.', 'info');
+          return;
+        }
         addToast('Account created! Welcome to Smart PG.', 'success');
         setCurrentPage('dashboard');
       } else if (authMode === 'forgot') {
         await resetPassword(email);
         addToast('Password reset instructions sent to your email!', 'info');
         setAuthMode('signin');
+      } else if (authMode === 'reset') {
+        if (password.length < 6) throw new Error('Password must be at least 6 characters.');
+        if (password !== passwordConfirm) throw new Error('Passwords do not match.');
+        await updatePassword(password);
+        window.history.replaceState({}, '', window.location.pathname);
+        addToast('Password updated successfully.', 'success');
+        setCurrentPage('dashboard');
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Authentication failed. Please verify credentials.');
-      addToast(err.message || 'Authentication failed.', 'error');
+      const message = err.message === 'Failed to fetch'
+        ? 'Could not reach Supabase. Set VITE_SUPABASE_URL to the project URL (https://<project-ref>.supabase.co), not a dashboard page URL.'
+        : err.message || 'Authentication failed. Please verify credentials.';
+      setErrorMsg(message);
+      addToast(message, 'error');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleQuickDemoLogin = () => {
-    loginAsDemo('Aman Sharma (Student)', 'aman.student@smartpg.local');
-    addToast('Logged in with Demo Student Account!', 'success');
-    setCurrentPage('dashboard');
+  const handleQuickDemoLogin = async () => {
+    try {
+      await loginAsDemo('Aman Sharma (Student)', 'aman.student@smartpg.local');
+      addToast('Logged in with Demo Student Account!', 'success');
+      setCurrentPage('dashboard');
+    } catch (err) {
+      addToast(err.message || 'Demo login failed.', 'error');
+    }
   };
 
   return (
@@ -183,9 +202,15 @@ export default function LoginPage() {
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300'
                   : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300'
               }`}>
-                {isSupabase ? 'Supabase Auth' : 'Local Demo Auth'}
+                {isSupabase ? 'Supabase Auth' : 'Demo Only · No Accounts'}
               </span>
             </div>
+
+            {!isSupabase && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200" role="status">
+                {supabaseConfigError || 'Local Demo Mode does not create accounts or verify passwords. Use the one-click demo login, or configure Supabase for real sign-in and signup.'}
+              </div>
+            )}
 
             {/* Header Titles */}
             <div className="mb-6">
@@ -193,11 +218,13 @@ export default function LoginPage() {
                 {authMode === 'signin' && 'Sign in to Smart PG'}
                 {authMode === 'signup' && 'Register Student Account'}
                 {authMode === 'forgot' && 'Reset Your Password'}
+                {authMode === 'reset' && 'Choose a New Password'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 {authMode === 'signin' && 'Enter your student email and password to access your room dashboard.'}
                 {authMode === 'signup' && 'Create your PG resident profile to manage appliances and split bills.'}
                 {authMode === 'forgot' && 'Enter your registered email address to receive password recovery steps.'}
+                {authMode === 'reset' && 'Enter and confirm the new password for your account.'}
               </p>
             </div>
 
@@ -252,7 +279,7 @@ export default function LoginPage() {
               )}
 
               {/* Email Address */}
-              <div>
+              {authMode !== 'reset' && <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
                   Email Address
                 </label>
@@ -267,7 +294,7 @@ export default function LoginPage() {
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none dark:text-white"
                   />
                 </div>
-              </div>
+              </div>}
 
               {/* Password Field with Show/Hide Toggle */}
               {authMode !== 'forgot' && (
@@ -323,18 +350,19 @@ export default function LoginPage() {
                 </div>
               )}
 
-              {/* Remember Me Checkbox */}
-              {authMode === 'signin' && (
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <label className="flex items-center gap-2 cursor-pointer select-none text-slate-600 dark:text-slate-400">
-                    <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
-                    />
-                    <span>Remember my room session</span>
+              {authMode === 'reset' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                    Confirm New Password
                   </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={passwordConfirm}
+                    onChange={(e) => setPasswordConfirm(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:outline-none dark:text-white"
+                  />
                 </div>
               )}
 
@@ -352,6 +380,7 @@ export default function LoginPage() {
                       {authMode === 'signin' && 'Sign In to Dashboard'}
                       {authMode === 'signup' && 'Create Resident Account'}
                       {authMode === 'forgot' && 'Send Recovery Email'}
+                      {authMode === 'reset' && 'Update Password'}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
@@ -360,10 +389,13 @@ export default function LoginPage() {
             </form>
 
             {/* Back to sign in if in forgot password mode */}
-            {authMode === 'forgot' && (
+            {(authMode === 'forgot' || authMode === 'reset') && (
               <button
                 type="button"
-                onClick={() => setAuthMode('signin')}
+                onClick={() => {
+                  window.history.replaceState({}, '', window.location.pathname);
+                  setAuthMode('signin');
+                }}
                 className="w-full text-center text-xs font-bold text-brand-600 dark:text-brand-400 hover:underline mt-4"
               >
                 ← Back to Sign In

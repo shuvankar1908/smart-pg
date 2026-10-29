@@ -19,10 +19,12 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 -- Enable RLS on profiles
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can view own profile" ON public.profiles;
 CREATE POLICY "Users can view own profile" 
   ON public.profiles FOR SELECT 
   USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" 
   ON public.profiles FOR UPDATE 
   USING (auth.uid() = id);
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS public.pg_rooms (
   slab_config JSONB DEFAULT '[{"maxUnits": 100, "rate": 5.0}, {"maxUnits": 200, "rate": 7.0}, {"maxUnits": null, "rate": 9.0}]'::jsonb,
   fixed_charges NUMERIC(8, 2) DEFAULT 0.00,
   tax_percent NUMERIC(5, 2) DEFAULT 0.00,
+  opening_meter_reading NUMERIC(10, 2) DEFAULT 0.00,
   billing_cycle_day INTEGER DEFAULT 1 CHECK (billing_cycle_day BETWEEN 1 AND 31),
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -47,6 +50,7 @@ CREATE TABLE IF NOT EXISTS public.pg_rooms (
 
 ALTER TABLE public.pg_rooms ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can CRUD own PG rooms" ON public.pg_rooms;
 CREATE POLICY "Users can CRUD own PG rooms" 
   ON public.pg_rooms FOR ALL 
   USING (auth.uid() = owner_id);
@@ -61,6 +65,7 @@ CREATE TABLE IF NOT EXISTS public.roommates (
   room_number TEXT,
   split_percentage NUMERIC(5, 2) DEFAULT 0.00,
   payment_status TEXT DEFAULT 'Pending' CHECK (payment_status IN ('Paid', 'Pending')),
+  payment_date DATE,
   active BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -68,6 +73,7 @@ CREATE TABLE IF NOT EXISTS public.roommates (
 
 ALTER TABLE public.roommates ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can CRUD roommates of own rooms" ON public.roommates;
 CREATE POLICY "Users can CRUD roommates of own rooms" 
   ON public.roommates FOR ALL 
   USING (EXISTS (
@@ -94,6 +100,7 @@ CREATE TABLE IF NOT EXISTS public.appliances (
 
 ALTER TABLE public.appliances ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can CRUD appliances of own rooms" ON public.appliances;
 CREATE POLICY "Users can CRUD appliances of own rooms" 
   ON public.appliances FOR ALL 
   USING (EXISTS (
@@ -124,6 +131,7 @@ CREATE TABLE IF NOT EXISTS public.bill_records (
 
 ALTER TABLE public.bill_records ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can CRUD bill records of own rooms" ON public.bill_records;
 CREATE POLICY "Users can CRUD bill records of own rooms" 
   ON public.bill_records FOR ALL 
   USING (EXISTS (
@@ -142,13 +150,20 @@ CREATE TABLE IF NOT EXISTS public.activity_logs (
 
 ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can view own activity logs" ON public.activity_logs;
 CREATE POLICY "Users can view own activity logs" 
   ON public.activity_logs FOR SELECT 
   USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "Users can insert activity logs" ON public.activity_logs;
 CREATE POLICY "Users can insert activity logs" 
   ON public.activity_logs FOR INSERT 
-  WITH CHECK (auth.uid() = user_id);
+  WITH CHECK (
+    auth.uid() = user_id AND EXISTS (
+      SELECT 1 FROM public.pg_rooms
+      WHERE pg_rooms.id = activity_logs.room_id AND pg_rooms.owner_id = auth.uid()
+    )
+  );
 
 -- Helper trigger function to update updated_at timestamp
 CREATE OR REPLACE FUNCTION update_timestamp()
@@ -159,8 +174,17 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE OR REPLACE TRIGGER tr_profiles_updated BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION update_timestamp();
-CREATE OR REPLACE TRIGGER tr_pg_rooms_updated BEFORE UPDATE ON public.pg_rooms FOR EACH ROW EXECUTE FUNCTION update_timestamp();
-CREATE OR REPLACE TRIGGER tr_roommates_updated BEFORE UPDATE ON public.roommates FOR EACH ROW EXECUTE FUNCTION update_timestamp();
-CREATE OR REPLACE TRIGGER tr_appliances_updated BEFORE UPDATE ON public.appliances FOR EACH ROW EXECUTE FUNCTION update_timestamp();
-CREATE OR REPLACE TRIGGER tr_bill_records_updated BEFORE UPDATE ON public.bill_records FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+DROP TRIGGER IF EXISTS tr_profiles_updated ON public.profiles;
+CREATE TRIGGER tr_profiles_updated BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+DROP TRIGGER IF EXISTS tr_pg_rooms_updated ON public.pg_rooms;
+CREATE TRIGGER tr_pg_rooms_updated BEFORE UPDATE ON public.pg_rooms FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+DROP TRIGGER IF EXISTS tr_roommates_updated ON public.roommates;
+CREATE TRIGGER tr_roommates_updated BEFORE UPDATE ON public.roommates FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+DROP TRIGGER IF EXISTS tr_appliances_updated ON public.appliances;
+CREATE TRIGGER tr_appliances_updated BEFORE UPDATE ON public.appliances FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+DROP TRIGGER IF EXISTS tr_bill_records_updated ON public.bill_records;
+CREATE TRIGGER tr_bill_records_updated BEFORE UPDATE ON public.bill_records FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+
+-- Backfill columns when upgrading an existing project.
+ALTER TABLE public.pg_rooms ADD COLUMN IF NOT EXISTS opening_meter_reading NUMERIC(10, 2) DEFAULT 0.00;
+ALTER TABLE public.roommates ADD COLUMN IF NOT EXISTS payment_date DATE;

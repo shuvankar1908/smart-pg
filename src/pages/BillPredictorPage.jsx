@@ -53,10 +53,11 @@ export default function BillPredictorPage() {
 
   // Actual consumed units from meter
   const actualMeterUnits = Math.max(0, Number((closingReading - openingReading).toFixed(2)));
+  const estimatedUnits = Number((breakdown.totalMonthlyKWh * Number(billingDays || 30) / 30).toFixed(2));
 
   // Estimated Bill from Appliances Model
   const estimatedCostObj = calculateEnergyCost({
-    unitsKWh: breakdown.totalMonthlyKWh,
+    unitsKWh: estimatedUnits,
     ratePerUnit,
     fixedCharges,
     taxPercent,
@@ -65,7 +66,7 @@ export default function BillPredictorPage() {
 
   // Comparison
   const comparison = compareActualVsEstimated({
-    estimatedUnits: breakdown.totalMonthlyKWh,
+    estimatedUnits,
     estimatedCost: estimatedCostObj.totalAmount,
     actualUnits: actualMeterUnits,
     actualCost: actualBillAmount
@@ -79,7 +80,7 @@ export default function BillPredictorPage() {
         periodEnd,
         billingDays: Number(billingDays),
         ratePerUnit: Number(ratePerUnit),
-        estimatedUnits: breakdown.totalMonthlyKWh,
+        estimatedUnits,
         estimatedAmount: estimatedCostObj.totalAmount,
         actualUnits: actualMeterUnits,
         actualAmount: Number(actualBillAmount),

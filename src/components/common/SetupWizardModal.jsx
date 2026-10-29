@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 
 export default function SetupWizardModal({ isOpen, onClose }) {
-  const { settings, updateAppSettings } = useApp();
+  const { settings, updateAppSettings, completeSetup } = useApp();
   const { addToast } = useToast();
 
   const [formData, setFormData] = useState({
@@ -27,7 +27,7 @@ export default function SetupWizardModal({ isOpen, onClose }) {
         defaultRatePerUnit: Number(formData.defaultRatePerUnit),
         openingMeterReading: Number(formData.openingMeterReading)
       });
-      localStorage.setItem('smart_pg_setup_completed_v1', 'true');
+      completeSetup();
       addToast('PG Profile configured successfully!', 'success');
       onClose();
     } catch {

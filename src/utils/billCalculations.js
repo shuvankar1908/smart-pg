@@ -1,7 +1,7 @@
 /**
  * Bill Splitting and Budget Management Calculations for Smart PG
  */
-import { safeNumber } from './energyCalculations.js';
+import { calculateDailyEnergyKWh, calculateEnergyCost, calculateMonthlyEnergyKWh, safeNumber } from './energyCalculations.js';
 
 /**
  * Split a bill equally among roommates.
@@ -54,6 +54,8 @@ export function calculateUsageBasedSplit({
   roommates = [],
   ratePerUnit = 8.5,
   fixedCharges = 0,
+  taxPercent = 0,
+  slabTariff = null,
   otherCharges = 0,
   daysInMonth = 30
 } = {}) {
@@ -69,7 +71,6 @@ export function calculateUsageBasedSplit({
   }
 
   const rate = safeNumber(ratePerUnit, 8.5);
-  const fixedPerPerson = (safeNumber(fixedCharges) + safeNumber(otherCharges)) / count;
 
   let sharedKWh = 0;
   const roommatePersonalKWh = {};
@@ -78,9 +79,9 @@ export function calculateUsageBasedSplit({
   });
 
   appliances.forEach(app => {
-    const dailyKWh = ((safeNumber(app.watts) * Math.max(1, safeNumber(app.quantity, 1)) * safeNumber(app.dailyHours)) / 1000);
+    const dailyKWh = calculateDailyEnergyKWh(app);
     const appDays = app.daysPerMonth ? safeNumber(app.daysPerMonth, daysInMonth) : daysInMonth;
-    const monthlyKWh = dailyKWh * appDays;
+    const monthlyKWh = calculateMonthlyEnergyKWh({ dailyKWh, daysInMonth: appDays });
 
     if (!app.assignedTo || app.assignedTo === 'shared' || app.assignedTo === 'all') {
       sharedKWh += monthlyKWh;
@@ -93,36 +94,64 @@ export function calculateUsageBasedSplit({
   });
 
   const sharedPerPersonKWh = sharedKWh / count;
-  let totalCalculatedBill = 0;
-
-  const breakdown = activeRoommates.map(roommate => {
+  const personUsages = activeRoommates.map(roommate => {
     const personalKWh = roommatePersonalKWh[roommate.id] || 0;
     const totalPersonKWh = sharedPerPersonKWh + personalKWh;
-    const energyCost = totalPersonKWh * rate;
-    const totalShare = energyCost + fixedPerPerson;
-
-    totalCalculatedBill += totalShare;
-
     return {
-      roommateId: roommate.id,
-      name: roommate.name,
-      roomNumber: roommate.roomNumber || '',
+      roommate,
       sharedUnits: Number(sharedPerPersonKWh.toFixed(2)),
       personalUnits: Number(personalKWh.toFixed(2)),
-      totalUnits: Number(totalPersonKWh.toFixed(2)),
-      energyCost: Number(energyCost.toFixed(2)),
-      fixedShare: Number(fixedPerPerson.toFixed(2)),
-      shareAmount: Number(totalShare.toFixed(2)),
-      paymentStatus: roommate.paymentStatus || 'Pending',
-      paymentDate: roommate.paymentDate || null
+      totalUnits: totalPersonKWh
     };
   });
+  const totalRoomUnits = personUsages.reduce((sum, item) => sum + item.totalUnits, 0);
+  const roomCost = calculateEnergyCost({
+    unitsKWh: totalRoomUnits,
+    ratePerUnit: rate,
+    fixedCharges,
+    taxPercent,
+    slabTariff,
+    otherCharges
+  });
+
+  const shares = personUsages.map(usage => {
+    const usageRatio = totalRoomUnits > 0 ? usage.totalUnits / totalRoomUnits : 0;
+    const energyCost = roomCost.energyCharges * usageRatio;
+    const fixedShare = roomCost.fixedCharges / count;
+    const otherShare = roomCost.otherCharges / count;
+    const preTaxShare = energyCost + fixedShare + otherShare;
+    const taxShare = roomCost.subtotalBeforeTax > 0
+      ? roomCost.taxAmount * preTaxShare / roomCost.subtotalBeforeTax
+      : 0;
+    return {
+      energyCost: Number(energyCost.toFixed(2)),
+      fixedShare: Number(fixedShare.toFixed(2)),
+      taxShare: Number(taxShare.toFixed(2)),
+      shareAmount: Number((preTaxShare + taxShare).toFixed(2))
+    };
+  });
+  const roundedShareTotal = shares.reduce((sum, share) => sum + share.shareAmount, 0);
+  if (shares.length > 0) {
+    shares[0].shareAmount = Number((shares[0].shareAmount + roomCost.totalAmount - roundedShareTotal).toFixed(2));
+  }
+
+  const breakdown = personUsages.map((usage, index) => ({
+    roommateId: usage.roommate.id,
+    name: usage.roommate.name,
+    roomNumber: usage.roommate.roomNumber || '',
+    sharedUnits: usage.sharedUnits,
+    personalUnits: usage.personalUnits,
+    totalUnits: Number(usage.totalUnits.toFixed(2)),
+    ...shares[index],
+    paymentStatus: usage.roommate.paymentStatus || 'Pending',
+    paymentDate: usage.roommate.paymentDate || null
+  }));
 
   return {
-    totalRoomUnits: Number((sharedKWh + Object.values(roommatePersonalKWh).reduce((a, b) => a + b, 0)).toFixed(2)),
+    totalRoomUnits: Number(totalRoomUnits.toFixed(2)),
     sharedRoomUnits: Number(sharedKWh.toFixed(2)),
     sharedPerPersonUnits: Number(sharedPerPersonKWh.toFixed(2)),
-    totalBill: Number(totalCalculatedBill.toFixed(2)),
+    totalBill: roomCost.totalAmount,
     breakdown
   };
 }

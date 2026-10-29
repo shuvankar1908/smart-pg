@@ -232,7 +232,7 @@ export default function LandingPage() {
               </div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">Supabase PostgreSQL + RLS</h3>
               <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-4">
-                Production-grade cloud database schema with Row Level Security. Seamless fallback to LocalStorage demo mode when offline.
+                Room-scoped Supabase storage when configured, with a separate LocalStorage mode for standalone demonstrations.
               </p>
               <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400">
                 <span>Configure database & settings</span>

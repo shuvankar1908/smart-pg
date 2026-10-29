@@ -19,6 +19,7 @@ import {
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import ConfirmModal from '../components/common/ConfirmModal.jsx';
 import { downloadCSV } from '../services/exportService.js';
 
@@ -34,6 +35,8 @@ export default function SettingsPage() {
   } = useApp();
   const { theme, toggleTheme } = useTheme();
   const { addToast } = useToast();
+  const { user } = useAuth();
+  const isCloudMode = isSupabase && !user?.isDemo;
 
   const [formData, setFormData] = useState({
     pgName: settings?.pgName || 'Green Meadows Student PG',
@@ -67,16 +70,20 @@ export default function SettingsPage() {
     }
   };
 
-  const handleDownloadBackup = () => {
-    const jsonStr = exportFullBackupJSON();
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `smart_pg_backup_${new Date().toISOString().split('T')[0]}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    addToast('Backup JSON downloaded', 'success');
+  const handleDownloadBackup = async () => {
+    try {
+      const jsonStr = await exportFullBackupJSON();
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `smart_pg_backup_${new Date().toISOString().split('T')[0]}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      addToast('Backup JSON downloaded', 'success');
+    } catch (err) {
+      addToast(err.message || 'Failed to create backup.', 'error');
+    }
   };
 
   const handleFileUpload = (e) => {
@@ -250,22 +257,22 @@ export default function SettingsPage() {
             <h3 className="font-bold text-base text-slate-900 dark:text-white">Backend Database Status</h3>
           </div>
           <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
-            isSupabase
+            isCloudMode
               ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300'
               : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300'
           }`}>
-            {isSupabase ? 'Supabase PostgreSQL (Live)' : 'Local Demo Mode (Active)'}
+            {isCloudMode ? 'Supabase Configured' : 'Local Demo Mode (Active)'}
           </span>
         </div>
 
         <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-          {isSupabase
-            ? 'Your application is connected to Supabase PostgreSQL with Row Level Security enabled. All private room data is securely partitioned.'
+          {isCloudMode
+            ? 'Supabase project settings are configured. Confirm connectivity by signing in and saving a record; RLS policies must also be applied in the Supabase SQL Editor.'
             : 'Smart PG is running in standalone Local Demo Mode using browser LocalStorage. Data is stored locally on this machine and is ideal for college lab demonstrations and vivas.'}
         </p>
 
         <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 font-mono text-xs text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-          VITE_SUPABASE_URL: {isSupabase ? 'Configured (Active)' : 'Not Set (Using LocalStorage fallback)'}<br/>
+          VITE_SUPABASE_URL: {isCloudMode ? 'Configured (Active)' : 'Not Set (Using LocalStorage fallback)'}<br/>
           Database Engine: PostgreSQL with RLS schema (supabase_schema.sql)
         </div>
       </div>
@@ -288,21 +295,23 @@ export default function SettingsPage() {
           </label>
         </div>
 
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <button
-            onClick={() => setConfirmResetOpen(true)}
-            className="w-full sm:w-auto px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:hover:bg-amber-900 dark:text-amber-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
-          >
-            <RotateCcw className="w-4 h-4" /> Reset College Demo Data
-          </button>
+        {!isCloudMode && (
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <button
+              onClick={() => setConfirmResetOpen(true)}
+              className="w-full sm:w-auto px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:hover:bg-amber-900 dark:text-amber-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
+            >
+              <RotateCcw className="w-4 h-4" /> Reset College Demo Data
+            </button>
 
-          <button
-            onClick={() => setConfirmClearOpen(true)}
-            className="w-full sm:w-auto px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:hover:bg-rose-900 dark:text-rose-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
-          >
-            <Trash2 className="w-4 h-4" /> Clear All Local Data
-          </button>
-        </div>
+            <button
+              onClick={() => setConfirmClearOpen(true)}
+              className="w-full sm:w-auto px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:hover:bg-rose-900 dark:text-rose-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
+            >
+              <Trash2 className="w-4 h-4" /> Clear All Local Data
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Confirmation Modals */}

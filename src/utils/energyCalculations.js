@@ -132,13 +132,18 @@ export function calculateEnergyCost({
 /**
  * Breakdown consumption and costs by appliance.
  */
-export function calculateApplianceBreakdown(appliances = [], daysInMonth = 30, ratePerUnit = 8.5) {
+export function calculateApplianceBreakdown(appliances = [], daysInMonth = 30, ratePerUnit = 8.5, costOptions = {}) {
   if (!Array.isArray(appliances) || appliances.length === 0) {
+    const emptyCost = calculateEnergyCost({
+      unitsKWh: 0,
+      ratePerUnit,
+      ...costOptions
+    });
     return {
       items: [],
       totalDailyKWh: 0,
       totalMonthlyKWh: 0,
-      totalEstimatedCost: 0,
+      totalEstimatedCost: emptyCost.totalAmount,
       highestConsumer: null
     };
   }
@@ -157,8 +162,6 @@ export function calculateApplianceBreakdown(appliances = [], daysInMonth = 30, r
 
     const appDays = app.daysPerMonth ? safeNumber(app.daysPerMonth, daysInMonth) : daysInMonth;
     const monthlyKWh = calculateMonthlyEnergyKWh({ dailyKWh, daysInMonth: appDays });
-    const monthlyCost = Number((monthlyKWh * safeNumber(ratePerUnit, 8.5)).toFixed(2));
-
     totalDailyKWh += dailyKWh;
     totalMonthlyKWh += monthlyKWh;
 
@@ -166,32 +169,40 @@ export function calculateApplianceBreakdown(appliances = [], daysInMonth = 30, r
       ...app,
       dailyKWh,
       monthlyKWh,
-      monthlyCost,
       appDays
     };
   });
 
   // Calculate percentages and find highest consumer
   let highestConsumer = null;
-  const enrichedItems = items.map((item) => {
+  const totalCostObj = calculateEnergyCost({
+    unitsKWh: totalMonthlyKWh,
+    ratePerUnit,
+    ...costOptions
+  });
+
+  const enrichedItems = items.map((item, index) => {
     const percentage = totalMonthlyKWh > 0 
       ? Number(((item.monthlyKWh / totalMonthlyKWh) * 100).toFixed(1)) 
       : 0;
 
-    const enriched = { ...item, percentage };
+    const monthlyCost = totalMonthlyKWh > 0
+      ? Number((totalCostObj.totalAmount * item.monthlyKWh / totalMonthlyKWh).toFixed(2))
+      : index === 0 ? totalCostObj.totalAmount : 0;
+    const enriched = { ...item, monthlyCost, percentage };
     if (!highestConsumer || enriched.monthlyKWh > highestConsumer.monthlyKWh) {
       highestConsumer = enriched;
     }
     return enriched;
   });
 
+  if (enrichedItems.length > 0) {
+    const allocatedCost = enrichedItems.reduce((sum, item) => sum + item.monthlyCost, 0);
+    enrichedItems[0].monthlyCost = Number((enrichedItems[0].monthlyCost + totalCostObj.totalAmount - allocatedCost).toFixed(2));
+  }
+
   // Sort descending by monthly consumption
   enrichedItems.sort((a, b) => b.monthlyKWh - a.monthlyKWh);
-
-  const totalCostObj = calculateEnergyCost({
-    unitsKWh: totalMonthlyKWh,
-    ratePerUnit
-  });
 
   return {
     items: enrichedItems,

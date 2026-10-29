@@ -4,6 +4,7 @@ import {
   calculateDailyEnergyKWh,
   calculateMonthlyEnergyKWh,
   calculateEnergyCost,
+  calculateApplianceBreakdown,
   calculatePotentialSavings,
   safeNumber
 } from './src/utils/energyCalculations.js';
@@ -86,6 +87,20 @@ describe('3. Estimated Electricity Cost', () => {
     assert.equal(cost.slabBreakdown[0].units, 100);
     assert.equal(cost.slabBreakdown[1].units, 50);
   });
+
+  it('allocates configured charges across appliances so item costs equal the bill', () => {
+    const breakdown = calculateApplianceBreakdown([
+      { name: 'Fan', watts: 100, quantity: 1, dailyHours: 10, daysPerMonth: 30 },
+      { name: 'Light', watts: 100, quantity: 1, dailyHours: 5, daysPerMonth: 30 }
+    ], 30, 8.5, {
+      fixedCharges: 10,
+      taxPercent: 10,
+      slabTariff: [{ maxUnits: 100, rate: 2 }, { maxUnits: null, rate: 4 }]
+    });
+    const itemTotal = breakdown.items.reduce((sum, item) => sum + item.monthlyCost, 0);
+    assert.equal(breakdown.totalEstimatedCost, 110);
+    assert.equal(itemTotal, breakdown.totalEstimatedCost);
+  });
 });
 
 describe('4. Equal Bill Splitting', () => {
@@ -140,6 +155,24 @@ describe('5. Usage-Based Bill Splitting', () => {
     assert.equal(aman.shareAmount, 562.5);
     assert.equal(rohan.shareAmount, 112.5);
     assert.equal(result.totalBill, 675);
+  });
+
+  it('includes standby power and allocates tariff, fixed charges, and tax exactly', () => {
+    const result = calculateUsageBasedSplit({
+      appliances: [
+        { watts: 100, quantity: 1, dailyHours: 1, assignedTo: 'shared', daysPerMonth: 30 },
+        { watts: 100, quantity: 1, dailyHours: 1, standbyWatts: 10, standbyHours: 2, assignedTo: 'r1', daysPerMonth: 30 }
+      ],
+      roommates: [{ id: 'r1', name: 'Aman' }, { id: 'r2', name: 'Rohan' }],
+      ratePerUnit: 8.5,
+      fixedCharges: 5,
+      taxPercent: 10,
+      slabTariff: [{ maxUnits: 5, rate: 2 }, { maxUnits: null, rate: 4 }]
+    });
+    const shareTotal = result.breakdown.reduce((sum, roommate) => sum + roommate.shareAmount, 0);
+    assert.equal(result.totalRoomUnits, 6.6);
+    assert.equal(result.totalBill, 23.54);
+    assert.equal(shareTotal, result.totalBill);
   });
 });
 

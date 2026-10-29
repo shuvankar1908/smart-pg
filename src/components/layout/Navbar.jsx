@@ -105,14 +105,14 @@ export default function Navbar({ onToggleMobileNav }) {
               }`}
               title={
                 isSupabase
-                  ? 'Connected to Supabase PostgreSQL database'
+                  ? 'Supabase project URL and public key are configured; connection is verified when a request succeeds.'
                   : 'Running in Local Demo Mode. Data is stored safely in your browser.'
               }
             >
               {isSupabase ? (
                 <>
                   <Database className="w-3 h-3 text-emerald-500" />
-                  <span>Supabase Live</span>
+                  <span>Supabase Configured</span>
                 </>
               ) : (
                 <>

@@ -5,7 +5,7 @@
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38bdf8?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%20%2B%20RLS-3ecf8e?logo=supabase&logoColor=white)](https://supabase.com/)
-[![Tests](https://img.shields.io/badge/Tests-22%2F22%20Passing-emerald)](http://localhost:3000)
+[![Tests](https://img.shields.io/badge/Tests-24%2F24%20Passing-emerald)](http://localhost:3000)
 
 ---
 
@@ -32,7 +32,7 @@ Differences in appliance ownership (e.g. gaming PCs, desert coolers, immersion w
 - **Iconography**: Lucide React
 - **Backend & Database**: Supabase PostgreSQL with Row Level Security (RLS) policies
 - **Offline / Standalone Fallback**: Local Demo Mode using browser `localStorage` (ideal for college viva presentations)
-- **Automated Testing**: Node.js test runner covering 22 unit tests across all 8 calculation engines
+- **Automated Testing**: Node.js test runner covering 24 unit tests across all 8 calculation engines
 
 ---
 
@@ -68,7 +68,7 @@ $$\text{Monthly Savings (₹)} = \frac{\text{Power Saved} \times \text{Hours/Day
 ### Option A: 1-Click Launch (Recommended on Windows)
 Simply double-click the included batch script in the project root:
 - **`start-dev.bat`**: Automatically starts the development server on `http://localhost:3000`.
-- **`run-tests.bat`**: Runs the 22 automated calculation unit tests.
+- **`run-tests.bat`**: Runs the 24 automated calculation unit tests.
 - **`build-app.bat`**: Creates the production build.
 
 ### Option B: Command Line (PowerShell / Terminal)
@@ -135,11 +135,12 @@ Open your browser at: **`http://localhost:3000`**
 The complete relational schema is located in **`supabase_schema.sql`**:
 - Tables: `profiles`, `pg_rooms`, `roommates`, `appliances`, `bill_records`, `activity_logs`.
 - **Row Level Security (RLS)**: Enforced via PostgreSQL policies ensuring tenants can only view and mutate their own authorized PG room data.
+- **Cloud persistence**: Signed-in users get an owner-scoped room; settings, appliances, roommates, bills, and activity logs are stored in that room.
 - **Local Fallback**: If Supabase credentials are not configured in `.env`, Smart PG seamlessly runs in **Local Demo Mode** via browser LocalStorage.
 
 To connect Supabase:
 1. Create a project at [supabase.com](https://supabase.com).
-2. Run the SQL script from `supabase_schema.sql` in the Supabase SQL Editor.
+2. Run the latest SQL script from `supabase_schema.sql` in the Supabase SQL Editor. It also adds the required columns to existing projects.
 3. Add your credentials to `.env`:
    ```env
    VITE_SUPABASE_URL=https://your-project.supabase.co
@@ -158,7 +159,7 @@ To connect Supabase:
    - *A*: Common room appliances (fans, lights, shared mini-fridge) are aggregated once and divided evenly among all room occupants ($1/N$). Personal appliances (e.g. high-wattage gaming PC or dedicated AC) are directly attributed solely to their respective owner.
 
 3. **Q: How does the application handle data persistence without a server?**
-   - *A*: It implements a Repository/Service pattern (`storageService.js`) with an abstraction layer that checks for cloud Supabase credentials and gracefully falls back to browser `localStorage` with JSON serialization.
+   - *A*: Signed-in Supabase users use owner-scoped PostgreSQL tables through `storageService.js`; Local Demo Mode uses browser `localStorage` with JSON serialization.
 
 ---
 

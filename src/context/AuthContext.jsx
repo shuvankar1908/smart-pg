@@ -5,13 +5,27 @@ import {
   signInWithEmail,
   signUpWithEmail,
   signOutUser,
-  resetPasswordForEmail
+  resetPasswordForEmail,
+  updatePassword,
+  supabaseConfigError
 } from '../services/supabaseClient.js';
 import { logActivity } from '../services/storageService.js';
 
 const AuthContext = createContext();
 
 const LOCAL_AUTH_KEY = 'smart_pg_auth_session_v1';
+const LOCAL_DEMO_MODE_KEY = 'smart_pg_local_demo_mode_v1';
+
+function toAppUser(user) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    email: user.email,
+    fullName: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Resident Student',
+    roomNumber: user.user_metadata?.room_number || '101',
+    isDemo: false
+  };
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -19,112 +33,95 @@ export function AuthProvider({ children }) {
 
   // Load existing session on startup
   useEffect(() => {
-    async function initAuth() {
-      setLoading(true);
-      if (isSupabaseConfigured && supabase) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          if (session?.user) {
-            setUser({
-              id: session.user.id,
-              email: session.user.email,
-              fullName: session.user.user_metadata?.full_name || 'Resident Student',
-              isDemo: false
-            });
-          }
-        } catch (e) {
-          console.warn('Supabase session load error:', e);
-        }
-      } else {
-        // Local Demo Auth
-        try {
-          const raw = localStorage.getItem(LOCAL_AUTH_KEY);
-          if (raw) {
-            setUser(JSON.parse(raw));
-          }
-        } catch (e) {
-          console.warn('Local auth load error:', e);
-        }
-      }
-      setLoading(false);
+    if (new URLSearchParams(window.location.search).get('mode') === 'reset') {
+      localStorage.removeItem(LOCAL_DEMO_MODE_KEY);
+      localStorage.removeItem(LOCAL_AUTH_KEY);
     }
-    initAuth();
+
+    if (isSupabaseConfigured && supabase) {
+      let active = true;
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (active && localStorage.getItem(LOCAL_DEMO_MODE_KEY) !== 'true') {
+          setUser(toAppUser(session?.user));
+          setLoading(false);
+        }
+      });
+
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (!active) return;
+        if (localStorage.getItem(LOCAL_DEMO_MODE_KEY) === 'true') {
+          try {
+            const raw = localStorage.getItem(LOCAL_AUTH_KEY);
+            setUser(raw ? JSON.parse(raw) : null);
+          } catch {
+            setUser(null);
+          }
+        } else {
+          setUser(toAppUser(session?.user));
+        }
+        setLoading(false);
+      }).catch(error => {
+        console.warn('Supabase session load error:', error);
+        if (active) setLoading(false);
+      });
+
+      return () => {
+        active = false;
+        subscription.unsubscribe();
+      };
+    }
+
+    try {
+      if (localStorage.getItem(LOCAL_DEMO_MODE_KEY) === 'true') {
+        const raw = localStorage.getItem(LOCAL_AUTH_KEY);
+        setUser(raw ? JSON.parse(raw) : null);
+      } else {
+        localStorage.removeItem(LOCAL_AUTH_KEY);
+        setUser(null);
+      }
+    } catch (error) {
+      console.warn('Local auth load error:', error);
+      setUser(null);
+    }
+    setLoading(false);
   }, []);
 
   // Sign In function
   const signIn = async (email, password) => {
     if (isSupabaseConfigured) {
       const data = await signInWithEmail(email, password);
-      const appUser = {
-        id: data.user.id,
-        email: data.user.email,
-        fullName: data.user.user_metadata?.full_name || email.split('@')[0],
-        isDemo: false
-      };
+      localStorage.removeItem(LOCAL_DEMO_MODE_KEY);
+      localStorage.removeItem(LOCAL_AUTH_KEY);
+      const appUser = toAppUser(data.user);
       setUser(appUser);
       logActivity('User Signed In', `${appUser.fullName} logged into Smart PG`);
       return appUser;
     } else {
-      // Local demo mode verification
-      if (!email || !password) {
-        throw new Error('Please enter both email and password.');
-      }
-      if (password.length < 6) {
-        throw new Error('Password must be at least 6 characters.');
-      }
-
-      const appUser = {
-        id: `user-${Date.now()}`,
-        email: email.trim(),
-        fullName: email.split('@')[0].replace('.', ' ').replace(/\b\w/g, l => l.toUpperCase()),
-        roomNumber: '204',
-        isDemo: true
-      };
-      localStorage.setItem(LOCAL_AUTH_KEY, JSON.stringify(appUser));
-      setUser(appUser);
-      logActivity('User Signed In', `${appUser.fullName} signed in (Local Demo Session)`);
-      return appUser;
+      throw new Error('Local Demo Mode has no real accounts or password verification. Configure Supabase to sign in, or use the one-click demo login.');
     }
   };
 
   // Sign Up function
   const signUp = async (email, password, fullName = '', roomNumber = '204') => {
     if (isSupabaseConfigured) {
-      const data = await signUpWithEmail(email, password, fullName);
-      const appUser = {
-        id: data.user?.id || `user-${Date.now()}`,
-        email,
-        fullName: fullName || email.split('@')[0],
-        roomNumber,
-        isDemo: false
-      };
+      const data = await signUpWithEmail(email, password, fullName, roomNumber);
+      if (!data.session) {
+        return { requiresEmailConfirmation: true };
+      }
+      localStorage.removeItem(LOCAL_DEMO_MODE_KEY);
+      localStorage.removeItem(LOCAL_AUTH_KEY);
+      const appUser = toAppUser(data.user);
       setUser(appUser);
       logActivity('Account Created', `Created account for ${appUser.fullName}`);
       return appUser;
     } else {
-      if (!email || !password) {
-        throw new Error('Email and password are required.');
-      }
-      if (password.length < 6) {
-        throw new Error('Password must be at least 6 characters.');
-      }
-
-      const appUser = {
-        id: `user-${Date.now()}`,
-        email: email.trim(),
-        fullName: fullName.trim() || email.split('@')[0],
-        roomNumber: roomNumber.trim() || '204',
-        isDemo: true
-      };
-      localStorage.setItem(LOCAL_AUTH_KEY, JSON.stringify(appUser));
-      setUser(appUser);
-      logActivity('Account Created', `New resident registered: ${appUser.fullName}`);
-      return appUser;
+      throw new Error('Account creation requires Supabase. Local Demo Mode does not create password-protected accounts.');
     }
   };
 
   // Quick 1-Click Demo Login (Pre-authenticated sample account)
-  const loginAsDemo = (demoName = 'Aman Sharma', demoEmail = 'aman.student@smartpg.local') => {
+  const loginAsDemo = async (demoName = 'Aman Sharma', demoEmail = 'aman.student@smartpg.local') => {
+    if (isSupabaseConfigured) await signOutUser();
     const demoUser = {
       id: 'demo-student-01',
       email: demoEmail,
@@ -132,6 +129,7 @@ export function AuthProvider({ children }) {
       roomNumber: '204',
       isDemo: true
     };
+    localStorage.setItem(LOCAL_DEMO_MODE_KEY, 'true');
     localStorage.setItem(LOCAL_AUTH_KEY, JSON.stringify(demoUser));
     setUser(demoUser);
     logActivity('Demo Login', 'Logged in as Demo Resident (Aman Sharma)');
@@ -140,9 +138,10 @@ export function AuthProvider({ children }) {
 
   // Sign Out function
   const signOut = async () => {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && !user?.isDemo) {
       await signOutUser();
     }
+    localStorage.removeItem(LOCAL_DEMO_MODE_KEY);
     localStorage.removeItem(LOCAL_AUTH_KEY);
     setUser(null);
     logActivity('User Signed Out', 'Logged out of Smart PG session');
@@ -153,10 +152,13 @@ export function AuthProvider({ children }) {
     if (isSupabaseConfigured) {
       return await resetPasswordForEmail(email);
     } else {
-      // Simulated reset for local demo mode
-      logActivity('Password Reset Requested', `Simulated password reset email sent to ${email}`);
-      return { success: true };
+      throw new Error('Password reset requires a Supabase account.');
     }
+  };
+
+  const changePassword = async (password) => {
+    if (!isSupabaseConfigured) throw new Error('Password recovery is not available in Local Demo Mode.');
+    return updatePassword(password);
   };
 
   return (
@@ -170,7 +172,9 @@ export function AuthProvider({ children }) {
         loginAsDemo,
         signOut,
         resetPassword,
-        isSupabase: isSupabaseConfigured
+        updatePassword: changePassword,
+        isSupabase: isSupabaseConfigured,
+        supabaseConfigError
       }}
     >
       {children}

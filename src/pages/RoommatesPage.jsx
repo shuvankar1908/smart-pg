@@ -91,6 +91,8 @@ export default function RoommatesPage() {
         roommates,
         ratePerUnit: settings?.defaultRatePerUnit || 8.5,
         fixedCharges: settings?.fixedCharges || 0,
+        taxPercent: settings?.taxPercent || 0,
+        slabTariff: settings?.tariffType === 'slab' ? settings?.slabConfig : null,
         daysInMonth: 30
       });
     } else if (splitMethod === 'percentage') {

@@ -252,36 +252,179 @@ export function initializeStorage() {
   }
 }
 
+let roomPromiseByUser = new Map();
+
+async function getCloudRoom() {
+  if (!isSupabaseConfigured) return null;
+
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError) throw userError;
+  if (!user) return null;
+
+  if (!roomPromiseByUser.has(user.id)) {
+    const roomPromise = (async () => {
+      const { data: existingRoom, error: roomError } = await supabase
+        .from('pg_rooms')
+        .select('*')
+        .eq('owner_id', user.id)
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (roomError) throw roomError;
+      if (existingRoom) return existingRoom;
+
+      const { data: newRoom, error: createError } = await supabase
+        .from('pg_rooms')
+        .insert({
+          owner_id: user.id,
+          pg_name: 'My PG',
+          room_number: user.user_metadata?.room_number || '101',
+          room_nickname: 'My Room'
+        })
+        .select('*')
+        .single();
+      if (createError) throw createError;
+      return newRoom;
+    })();
+
+    roomPromiseByUser.set(user.id, roomPromise);
+    roomPromise.catch(() => roomPromiseByUser.delete(user.id));
+  }
+
+  return roomPromiseByUser.get(user.id);
+}
+
+function mapSettings(room) {
+  return {
+    pgName: room.pg_name,
+    roomNumber: room.room_number,
+    roomNickname: room.room_nickname,
+    monthlyBudget: Number(room.monthly_budget),
+    defaultRatePerUnit: Number(room.default_rate_per_unit),
+    tariffType: room.tariff_type || 'flat',
+    slabConfig: room.slab_config || SAMPLE_PG_DATA.settings.slabConfig,
+    fixedCharges: Number(room.fixed_charges || 0),
+    taxPercent: Number(room.tax_percent || 0),
+    billingCycleDay: room.billing_cycle_day || 1,
+    openingMeterReading: Number(room.opening_meter_reading || 0),
+    currency: 'INR',
+    theme: getLocalItem('smart_pg_theme', 'light')
+  };
+}
+
+function mapAppliance(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    watts: Number(row.watts),
+    quantity: row.quantity,
+    dailyHours: Number(row.daily_hours),
+    daysPerMonth: row.days_per_month,
+    standbyWatts: Number(row.standby_watts || 0),
+    standbyHours: Number(row.standby_hours || 0),
+    assignedTo: row.assigned_to || 'shared',
+    notes: row.notes || ''
+  };
+}
+
+function mapRoommate(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    phone: row.phone || '',
+    email: row.email || '',
+    roomNumber: row.room_number || '',
+    splitPercentage: Number(row.split_percentage || 0),
+    paymentStatus: row.payment_status || 'Pending',
+    paymentDate: row.payment_date || null,
+    active: row.active !== false
+  };
+}
+
+function mapBillRecord(row) {
+  return {
+    id: row.id,
+    periodStart: row.period_start,
+    periodEnd: row.period_end,
+    billingDays: row.billing_days,
+    ratePerUnit: Number(row.rate_per_unit),
+    estimatedUnits: Number(row.estimated_units),
+    estimatedAmount: Number(row.estimated_amount),
+    actualUnits: row.actual_units === null ? null : Number(row.actual_units),
+    actualAmount: row.actual_amount === null ? null : Number(row.actual_amount),
+    openingMeterReading: row.opening_meter_reading === null ? null : Number(row.opening_meter_reading),
+    closingMeterReading: row.closing_meter_reading === null ? null : Number(row.closing_meter_reading),
+    splitMethod: row.split_method || 'equal',
+    roommateAllocations: row.roommate_allocations || [],
+    status: row.status || 'Settled',
+    notes: row.notes || '',
+    createdAt: row.created_at
+  };
+}
+
+function toBillRecordRow(bill, roomId) {
+  return {
+    room_id: roomId,
+    period_start: bill.periodStart,
+    period_end: bill.periodEnd,
+    billing_days: bill.billingDays,
+    rate_per_unit: bill.ratePerUnit,
+    estimated_units: bill.estimatedUnits,
+    estimated_amount: bill.estimatedAmount,
+    actual_units: bill.actualUnits ?? null,
+    actual_amount: bill.actualAmount ?? null,
+    opening_meter_reading: bill.openingMeterReading ?? null,
+    closing_meter_reading: bill.closingMeterReading ?? null,
+    split_method: bill.splitMethod || 'equal',
+    roommate_allocations: bill.roommateAllocations || [],
+    status: bill.status || 'Settled',
+    notes: bill.notes || null
+  };
+}
+
 // ----------------- SETTINGS & ROOM PROFILE -----------------
 export async function getSettings() {
+  const room = await getCloudRoom();
+  if (room) return mapSettings(room);
   initializeStorage();
-  if (isSupabaseConfigured) {
-    try {
-      const { data, error } = await supabase.from('pg_rooms').select('*').limit(1).maybeSingle();
-      if (!error && data) {
-        return {
-          pgName: data.pg_name,
-          roomNumber: data.room_number,
-          roomNickname: data.room_nickname,
-          monthlyBudget: Number(data.monthly_budget),
-          defaultRatePerUnit: Number(data.default_rate_per_unit),
-          tariffType: data.tariff_type || 'flat',
-          slabConfig: data.slab_config || SAMPLE_PG_DATA.settings.slabConfig,
-          fixedCharges: Number(data.fixed_charges || 0),
-          taxPercent: Number(data.tax_percent || 0),
-          billingCycleDay: data.billing_cycle_day || 1,
-          currency: 'INR',
-          theme: getLocalItem('smart_pg_theme', 'light')
-        };
-      }
-    } catch (e) {
-      console.warn('Falling back to local storage for settings:', e);
-    }
-  }
   return getLocalItem(STORAGE_KEYS.SETTINGS, SAMPLE_PG_DATA.settings);
 }
 
 export async function updateSettings(newSettings) {
+  const room = await getCloudRoom();
+  if (room) {
+    const roomUpdates = {
+      pg_name: newSettings.pgName,
+      room_number: newSettings.roomNumber,
+      room_nickname: newSettings.roomNickname,
+      monthly_budget: newSettings.monthlyBudget,
+      default_rate_per_unit: newSettings.defaultRatePerUnit,
+      tariff_type: newSettings.tariffType,
+      slab_config: newSettings.slabConfig,
+      fixed_charges: newSettings.fixedCharges,
+      tax_percent: newSettings.taxPercent,
+      billing_cycle_day: newSettings.billingCycleDay,
+      opening_meter_reading: newSettings.openingMeterReading
+    };
+    Object.keys(roomUpdates).forEach(key => {
+      if (roomUpdates[key] === undefined) delete roomUpdates[key];
+    });
+    const { data, error } = await supabase
+      .from('pg_rooms')
+      .update(roomUpdates)
+      .eq('id', room.id)
+      .eq('owner_id', room.owner_id)
+      .select('*')
+      .single();
+    if (error) throw error;
+    roomPromiseByUser.set(room.owner_id, Promise.resolve(data));
+    if (newSettings.theme) localStorage.setItem('smart_pg_theme', newSettings.theme);
+    await logActivity('Settings Updated', `Updated PG settings: ${data.pg_name} (${data.room_number})`);
+    return mapSettings(data);
+  }
+
+  initializeStorage();
   const current = await getSettings();
   const merged = { ...current, ...newSettings };
   setLocalItem(STORAGE_KEYS.SETTINGS, merged);
@@ -296,33 +439,42 @@ export async function updateSettings(newSettings) {
 
 // ----------------- APPLIANCES CRUD -----------------
 export async function getAppliances() {
-  initializeStorage();
-  if (isSupabaseConfigured) {
-    try {
-      const { data, error } = await supabase.from('appliances').select('*').order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        return data.map(d => ({
-          id: d.id,
-          name: d.name,
-          category: d.category,
-          watts: Number(d.watts),
-          quantity: d.quantity,
-          dailyHours: Number(d.daily_hours),
-          daysPerMonth: d.days_per_month,
-          standbyWatts: Number(d.standby_watts || 0),
-          standbyHours: Number(d.standby_hours || 0),
-          assignedTo: d.assigned_to || 'shared',
-          notes: d.notes || ''
-        }));
-      }
-    } catch (e) {
-      console.warn('Supabase fetch failed for appliances, using local storage:', e);
-    }
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase
+      .from('appliances')
+      .select('*')
+      .eq('room_id', room.id)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return data.map(mapAppliance);
   }
+  initializeStorage();
   return getLocalItem(STORAGE_KEYS.APPLIANCES, SAMPLE_PG_DATA.appliances);
 }
 
 export async function addAppliance(appliance) {
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase.from('appliances').insert({
+      room_id: room.id,
+      name: appliance.name,
+      category: appliance.category || 'Other',
+      watts: appliance.watts,
+      quantity: appliance.quantity || 1,
+      daily_hours: appliance.dailyHours,
+      days_per_month: appliance.daysPerMonth || 30,
+      standby_watts: appliance.standbyWatts || 0,
+      standby_hours: appliance.standbyHours || 0,
+      assigned_to: appliance.assignedTo || 'shared',
+      notes: appliance.notes || null
+    }).select('*').single();
+    if (error) throw error;
+    await logActivity('Appliance Added', `Added ${data.name} (${data.watts}W)`);
+    return mapAppliance(data);
+  }
+
+  initializeStorage();
   const list = await getAppliances();
   const newApp = {
     ...appliance,
@@ -335,6 +487,29 @@ export async function addAppliance(appliance) {
 }
 
 export async function updateAppliance(id, updates) {
+  const room = await getCloudRoom();
+  if (room) {
+    const rowUpdates = {
+      name: updates.name,
+      category: updates.category,
+      watts: updates.watts,
+      quantity: updates.quantity,
+      daily_hours: updates.dailyHours,
+      days_per_month: updates.daysPerMonth,
+      standby_watts: updates.standbyWatts,
+      standby_hours: updates.standbyHours,
+      assigned_to: updates.assignedTo,
+      notes: updates.notes
+    };
+    Object.keys(rowUpdates).forEach(key => {
+      if (rowUpdates[key] === undefined) delete rowUpdates[key];
+    });
+    const { error } = await supabase.from('appliances').update(rowUpdates).eq('id', id).eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Appliance Updated', `Updated appliance details for ${updates.name || 'appliance'}`);
+    return getAppliances();
+  }
+
   const list = await getAppliances();
   const updated = list.map(item => item.id === id ? { ...item, ...updates } : item);
   setLocalItem(STORAGE_KEYS.APPLIANCES, updated);
@@ -352,6 +527,7 @@ export async function duplicateAppliance(id) {
     id: `app-${Date.now()}`,
     name: `${target.name} (Copy)`
   };
+  if (await getCloudRoom()) return addAppliance(duplicated);
   const updated = [duplicated, ...list];
   setLocalItem(STORAGE_KEYS.APPLIANCES, updated);
   logActivity('Appliance Duplicated', `Duplicated ${target.name}`);
@@ -359,6 +535,14 @@ export async function duplicateAppliance(id) {
 }
 
 export async function deleteAppliance(id) {
+  const room = await getCloudRoom();
+  if (room) {
+    const { error } = await supabase.from('appliances').delete().eq('id', id).eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Appliance Removed', 'Deleted appliance');
+    return getAppliances();
+  }
+
   const list = await getAppliances();
   const target = list.find(item => item.id === id);
   const updated = list.filter(item => item.id !== id);
@@ -369,30 +553,40 @@ export async function deleteAppliance(id) {
 
 // ----------------- ROOMMATES CRUD -----------------
 export async function getRoommates() {
-  initializeStorage();
-  if (isSupabaseConfigured) {
-    try {
-      const { data, error } = await supabase.from('roommates').select('*').order('created_at', { ascending: true });
-      if (!error && data && data.length > 0) {
-        return data.map(d => ({
-          id: d.id,
-          name: d.name,
-          phone: d.phone,
-          email: d.email,
-          roomNumber: d.room_number,
-          splitPercentage: Number(d.split_percentage || 0),
-          paymentStatus: d.payment_status || 'Pending',
-          active: d.active !== false
-        }));
-      }
-    } catch (e) {
-      console.warn('Supabase fetch failed for roommates, using local storage:', e);
-    }
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase
+      .from('roommates')
+      .select('*')
+      .eq('room_id', room.id)
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+    return data.map(mapRoommate);
   }
+  initializeStorage();
   return getLocalItem(STORAGE_KEYS.ROOMMATES, SAMPLE_PG_DATA.roommates);
 }
 
 export async function addRoommate(roommate) {
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase.from('roommates').insert({
+      room_id: room.id,
+      name: roommate.name,
+      phone: roommate.phone || null,
+      email: roommate.email || null,
+      room_number: roommate.roomNumber || null,
+      split_percentage: roommate.splitPercentage || 0,
+      payment_status: roommate.paymentStatus || 'Pending',
+      payment_date: roommate.paymentDate || null,
+      active: true
+    }).select('*').single();
+    if (error) throw error;
+    await logActivity('Roommate Added', `Added ${data.name} to room`);
+    return mapRoommate(data);
+  }
+
+  initializeStorage();
   const list = await getRoommates();
   const newRm = {
     ...roommate,
@@ -407,6 +601,27 @@ export async function addRoommate(roommate) {
 }
 
 export async function updateRoommate(id, updates) {
+  const room = await getCloudRoom();
+  if (room) {
+    const rowUpdates = {
+      name: updates.name,
+      phone: updates.phone,
+      email: updates.email,
+      room_number: updates.roomNumber,
+      split_percentage: updates.splitPercentage,
+      payment_status: updates.paymentStatus,
+      payment_date: updates.paymentDate,
+      active: updates.active
+    };
+    Object.keys(rowUpdates).forEach(key => {
+      if (rowUpdates[key] === undefined) delete rowUpdates[key];
+    });
+    const { error } = await supabase.from('roommates').update(rowUpdates).eq('id', id).eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Roommate Updated', `Updated details for ${updates.name || 'roommate'}`);
+    return getRoommates();
+  }
+
   const list = await getRoommates();
   const updated = list.map(item => item.id === id ? { ...item, ...updates } : item);
   setLocalItem(STORAGE_KEYS.ROOMMATES, updated);
@@ -415,6 +630,22 @@ export async function updateRoommate(id, updates) {
 }
 
 export async function toggleRoommatePayment(id) {
+  const room = await getCloudRoom();
+  if (room) {
+    const list = await getRoommates();
+    const target = list.find(r => r.id === id);
+    if (!target) return list;
+    const nextStatus = target.paymentStatus === 'Paid' ? 'Pending' : 'Paid';
+    const paymentDate = nextStatus === 'Paid' ? new Date().toISOString().split('T')[0] : null;
+    const { error } = await supabase.from('roommates').update({
+      payment_status: nextStatus,
+      payment_date: paymentDate
+    }).eq('id', id).eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Payment Status Changed', `${target.name} marked as ${nextStatus}`);
+    return getRoommates();
+  }
+
   const list = await getRoommates();
   const target = list.find(r => r.id === id);
   if (!target) return list;
@@ -429,6 +660,14 @@ export async function toggleRoommatePayment(id) {
 }
 
 export async function deleteRoommate(id) {
+  const room = await getCloudRoom();
+  if (room) {
+    const { error } = await supabase.from('roommates').delete().eq('id', id).eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Roommate Removed', 'Removed roommate from room');
+    return getRoommates();
+  }
+
   const list = await getRoommates();
   const target = list.find(r => r.id === id);
   const updated = list.filter(r => r.id !== id);
@@ -439,11 +678,34 @@ export async function deleteRoommate(id) {
 
 // ----------------- BILL RECORDS CRUD -----------------
 export async function getBillRecords() {
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase
+      .from('bill_records')
+      .select('*')
+      .eq('room_id', room.id)
+      .order('period_start', { ascending: false });
+    if (error) throw error;
+    return data.map(mapBillRecord);
+  }
   initializeStorage();
   return getLocalItem(STORAGE_KEYS.BILLS, SAMPLE_PG_DATA.bills);
 }
 
 export async function addBillRecord(bill) {
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase
+      .from('bill_records')
+      .insert(toBillRecordRow(bill, room.id))
+      .select('*')
+      .single();
+    if (error) throw error;
+    await logActivity('Bill Recorded', `Added bill record for ${bill.periodStart} - ${bill.periodEnd} (₹${bill.actualAmount || bill.estimatedAmount})`);
+    return mapBillRecord(data);
+  }
+
+  initializeStorage();
   const list = await getBillRecords();
   const newBill = {
     ...bill,
@@ -457,6 +719,20 @@ export async function addBillRecord(bill) {
 }
 
 export async function updateBillRecord(id, updates) {
+  const room = await getCloudRoom();
+  if (room) {
+    const rowUpdates = toBillRecordRow(updates, room.id);
+    delete rowUpdates.room_id;
+    const { error } = await supabase
+      .from('bill_records')
+      .update(rowUpdates)
+      .eq('id', id)
+      .eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Bill Updated', `Updated bill record ${id}`);
+    return getBillRecords();
+  }
+
   const list = await getBillRecords();
   const updated = list.map(b => b.id === id ? { ...b, ...updates } : b);
   setLocalItem(STORAGE_KEYS.BILLS, updated);
@@ -465,6 +741,18 @@ export async function updateBillRecord(id, updates) {
 }
 
 export async function deleteBillRecord(id) {
+  const room = await getCloudRoom();
+  if (room) {
+    const { error } = await supabase
+      .from('bill_records')
+      .delete()
+      .eq('id', id)
+      .eq('room_id', room.id);
+    if (error) throw error;
+    await logActivity('Bill Deleted', `Deleted bill record ${id}`);
+    return getBillRecords();
+  }
+
   const list = await getBillRecords();
   const updated = list.filter(b => b.id !== id);
   setLocalItem(STORAGE_KEYS.BILLS, updated);
@@ -473,12 +761,49 @@ export async function deleteBillRecord(id) {
 }
 
 // ----------------- ACTIVITY LOGS -----------------
-export function getActivities() {
+export async function getActivities() {
+  const room = await getCloudRoom();
+  if (room) {
+    const { data, error } = await supabase
+      .from('activity_logs')
+      .select('*')
+      .eq('room_id', room.id)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (error) throw error;
+    return data.map(row => ({
+      id: row.id,
+      action: row.action_type,
+      description: row.description,
+      timestamp: row.created_at
+    }));
+  }
+
   initializeStorage();
   return getLocalItem(STORAGE_KEYS.ACTIVITIES, SAMPLE_PG_DATA.activities);
 }
 
-export function logActivity(action, description) {
+export async function logActivity(action, description) {
+  if (isSupabaseConfigured && localStorage.getItem('smart_pg_local_demo_mode_v1') !== 'true') {
+    try {
+      const room = await getCloudRoom();
+      if (!room) return [];
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      const { error } = await supabase.from('activity_logs').insert({
+        room_id: room.id,
+        user_id: user.id,
+        action_type: action,
+        description
+      });
+      if (error) throw error;
+      return await getActivities();
+    } catch (error) {
+      console.warn('Activity log could not be saved:', error);
+      return [];
+    }
+  }
+
   const list = getLocalItem(STORAGE_KEYS.ACTIVITIES, []);
   const newLog = {
     id: `act-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -523,24 +848,89 @@ export function clearAllLocalData() {
   return true;
 }
 
-export function exportFullBackupJSON() {
+export async function exportFullBackupJSON() {
+  const [settings, roommates, appliances, bills, activities] = await Promise.all([
+    getSettings(),
+    getRoommates(),
+    getAppliances(),
+    getBillRecords(),
+    getActivities()
+  ]);
   return JSON.stringify({
     version: '1.0',
     exportDate: new Date().toISOString(),
-    settings: getLocalItem(STORAGE_KEYS.SETTINGS, SAMPLE_PG_DATA.settings),
-    roommates: getLocalItem(STORAGE_KEYS.ROOMMATES, SAMPLE_PG_DATA.roommates),
-    appliances: getLocalItem(STORAGE_KEYS.APPLIANCES, SAMPLE_PG_DATA.appliances),
-    bills: getLocalItem(STORAGE_KEYS.BILLS, SAMPLE_PG_DATA.bills),
-    activities: getLocalItem(STORAGE_KEYS.ACTIVITIES, SAMPLE_PG_DATA.activities)
+    settings,
+    roommates,
+    appliances,
+    bills,
+    activities
   }, null, 2);
 }
 
-export function importBackupJSON(jsonString) {
+export async function importBackupJSON(jsonString) {
   try {
     const data = JSON.parse(jsonString);
     if (!data.settings || !data.appliances) {
       throw new Error('Invalid backup file format.');
     }
+
+    const room = await getCloudRoom();
+    if (room) {
+      await updateSettings(data.settings);
+
+      for (const table of ['bill_records', 'appliances', 'roommates']) {
+        const { error } = await supabase.from(table).delete().eq('room_id', room.id);
+        if (error) throw error;
+      }
+
+      const sourceRoommates = data.roommates || [];
+      const roommateIdMap = new Map();
+      if (sourceRoommates.length > 0) {
+        const { data: insertedRoommates, error } = await supabase.from('roommates').insert(
+          sourceRoommates.map(roommate => ({
+            room_id: room.id,
+            name: roommate.name,
+            phone: roommate.phone || null,
+            email: roommate.email || null,
+            room_number: roommate.roomNumber || null,
+            split_percentage: roommate.splitPercentage || 0,
+            payment_status: roommate.paymentStatus || 'Pending',
+            payment_date: roommate.paymentDate || null,
+            active: roommate.active !== false
+          }))
+        ).select('id');
+        if (error) throw error;
+        sourceRoommates.forEach((roommate, index) => {
+          if (roommate.id && insertedRoommates[index]) roommateIdMap.set(roommate.id, insertedRoommates[index].id);
+        });
+      }
+
+      if (data.appliances.length > 0) {
+        const { error } = await supabase.from('appliances').insert(data.appliances.map(appliance => ({
+          room_id: room.id,
+          name: appliance.name,
+          category: appliance.category || 'Other',
+          watts: appliance.watts,
+          quantity: appliance.quantity || 1,
+          daily_hours: appliance.dailyHours,
+          days_per_month: appliance.daysPerMonth || 30,
+          standby_watts: appliance.standbyWatts || 0,
+          standby_hours: appliance.standbyHours || 0,
+          assigned_to: roommateIdMap.get(appliance.assignedTo) || appliance.assignedTo || 'shared',
+          notes: appliance.notes || null
+        })));
+        if (error) throw error;
+      }
+
+      if ((data.bills || []).length > 0) {
+        const { error } = await supabase.from('bill_records').insert(data.bills.map(bill => toBillRecordRow(bill, room.id)));
+        if (error) throw error;
+      }
+
+      await logActivity('Backup Restored', 'Restored PG data from uploaded JSON backup');
+      return true;
+    }
+
     setLocalItem(STORAGE_KEYS.SETTINGS, data.settings);
     setLocalItem(STORAGE_KEYS.ROOMMATES, data.roommates || []);
     setLocalItem(STORAGE_KEYS.APPLIANCES, data.appliances || []);
@@ -549,6 +939,7 @@ export function importBackupJSON(jsonString) {
     logActivity('Backup Restored', 'Restored PG data from uploaded JSON backup');
     return true;
   } catch (e) {
-    throw new Error('Failed to parse backup JSON: ' + e.message);
+    if (e instanceof SyntaxError) throw new Error('Failed to parse backup JSON: ' + e.message);
+    throw e;
   }
 }

@@ -23,24 +23,43 @@ import {
   importBackupJSON
 } from '../services/storageService.js';
 import { isSupabaseConfigured } from '../services/supabaseClient.js';
+import { useAuth } from './AuthContext.jsx';
 import { calculateApplianceBreakdown } from '../utils/energyCalculations.js';
 import { analyzeBudget } from '../utils/billCalculations.js';
 
 const AppContext = createContext();
 
 export function AppProvider({ children }) {
-  const [currentPage, setCurrentPage] = useState('landing');
+  const { user: authUser, loading: authLoading } = useAuth();
+  const [currentPage, setCurrentPage] = useState(() => (
+    new URLSearchParams(window.location.search).get('mode') === 'reset' ? 'login' : 'landing'
+  ));
   const [settings, setSettings] = useState(null);
   const [appliances, setAppliances] = useState([]);
   const [roommates, setRoommates] = useState([]);
   const [bills, setBills] = useState([]);
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showSetupWizard, setShowSetupWizard] = useState(false);
 
   // Load all initial data from storage service
   const loadData = useCallback(async () => {
+    if (authLoading) return;
+    if (!authUser) {
+      setLoadError('');
+      setSettings(null);
+      setAppliances([]);
+      setRoommates([]);
+      setBills([]);
+      setActivities([]);
+      setShowSetupWizard(false);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setLoadError('');
     try {
       const [s, a, r, b, act] = await Promise.all([
         getSettings(),
@@ -56,16 +75,20 @@ export function AppProvider({ children }) {
       setActivities(act);
 
       // Check if first-time setup completed
-      const setupCompleted = localStorage.getItem('smart_pg_setup_completed_v1');
+      const setupKey = authUser.isDemo
+        ? 'smart_pg_setup_completed_v1'
+        : `smart_pg_setup_completed_v1_${authUser.id}`;
+      const setupCompleted = localStorage.getItem(setupKey);
       if (!setupCompleted) {
         setShowSetupWizard(true);
       }
     } catch (err) {
       console.error('Failed to initialize application data:', err);
+      setLoadError(err.message || 'Unable to load application data.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [authLoading, authUser]);
 
   useEffect(() => {
     loadData();
@@ -77,7 +100,12 @@ export function AppProvider({ children }) {
     return calculateApplianceBreakdown(
       appliances,
       30,
-      settings.defaultRatePerUnit || 8.5
+      settings.defaultRatePerUnit || 8.5,
+      {
+        fixedCharges: settings.fixedCharges || 0,
+        taxPercent: settings.taxPercent || 0,
+        slabTariff: settings.tariffType === 'slab' ? settings.slabConfig : null
+      }
     );
   }, [appliances, settings]);
 
@@ -143,28 +171,28 @@ export function AppProvider({ children }) {
   const addAppliance = async (item) => {
     const newItem = await storageAddAppliance(item);
     setAppliances(prev => [newItem, ...prev]);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return newItem;
   };
 
   const updateAppliance = async (id, updates) => {
     const updated = await storageUpdateAppliance(id, updates);
     setAppliances(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
   const duplicateAppliance = async (id) => {
     const duplicated = await storageDuplicateAppliance(id);
     setAppliances(prev => [duplicated, ...prev]);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return duplicated;
   };
 
   const deleteAppliance = async (id) => {
     const updated = await storageDeleteAppliance(id);
     setAppliances(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
@@ -172,28 +200,28 @@ export function AppProvider({ children }) {
   const addRoommate = async (roommate) => {
     const newRm = await storageAddRoommate(roommate);
     setRoommates(prev => [...prev, newRm]);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return newRm;
   };
 
   const updateRoommate = async (id, updates) => {
     const updated = await storageUpdateRoommate(id, updates);
     setRoommates(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
   const toggleRoommatePayment = async (id) => {
     const updated = await storageTogglePayment(id);
     setRoommates(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
   const deleteRoommate = async (id) => {
     const updated = await storageDeleteRoommate(id);
     setRoommates(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
@@ -201,21 +229,21 @@ export function AppProvider({ children }) {
   const addBillRecord = async (bill) => {
     const newBill = await storageAddBill(bill);
     setBills(prev => [newBill, ...prev]);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return newBill;
   };
 
   const updateBillRecord = async (id, updates) => {
     const updated = await storageUpdateBill(id, updates);
     setBills(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
   const deleteBillRecord = async (id) => {
     const updated = await storageDeleteBill(id);
     setBills(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
@@ -223,7 +251,7 @@ export function AppProvider({ children }) {
   const updateAppSettings = async (newSettings) => {
     const updated = await saveSettings(newSettings);
     setSettings(updated);
-    setActivities(getActivities());
+    setActivities(await getActivities());
     return updated;
   };
 
@@ -238,8 +266,16 @@ export function AppProvider({ children }) {
   };
 
   const handleImportBackup = async (jsonString) => {
-    importBackupJSON(jsonString);
+    await importBackupJSON(jsonString);
     await loadData();
+  };
+
+  const completeSetup = () => {
+    const setupKey = authUser?.isDemo
+      ? 'smart_pg_setup_completed_v1'
+      : `smart_pg_setup_completed_v1_${authUser?.id}`;
+    localStorage.setItem(setupKey, 'true');
+    setShowSetupWizard(false);
   };
 
   return (
@@ -256,9 +292,11 @@ export function AppProvider({ children }) {
         budgetAnalysis,
         notifications,
         loading,
+        loadError,
         isSupabase: isSupabaseConfigured,
         showSetupWizard,
         setShowSetupWizard,
+        completeSetup,
         // Actions
         addAppliance,
         updateAppliance,
